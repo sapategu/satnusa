@@ -1,0 +1,10 @@
+{
+  "equipment_id": "MOTOR-01",
+  "equipment_type": "motor",
+  "vibration_rms": 2.5,
+  "temperature": 55.0,
+  "current": 12.5,
+  "acoustic_db": 60.0,
+  "operating_hours": 1500.0,
+  "health_score": 85.0
+}

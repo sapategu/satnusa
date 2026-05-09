@@ -1,0 +1,274 @@
+{
+  "name": "AI Agent - Interactive Equipment Q&A",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "path": "equipment-assistant",
+        "options": {}
+      },
+      "name": "Webhook - Equipment Questions",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "webhookId": "equipment-qa",
+      "id": "webhook-trigger"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "question",
+              "name": "user_question",
+              "value": "={{$json.body.question}}",
+              "type": "string"
+            },
+            {
+              "id": "equipment",
+              "name": "equipment_id",
+              "value": "={{$json.body.equipment_id || 'all'}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "name": "Extract Question",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [450, 300],
+      "id": "extract-question"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.equipment_id}}",
+              "operation": "notEquals",
+              "value2": "all"
+            }
+          ]
+        }
+      },
+      "name": "Specific Equipment?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [650, 300],
+      "id": "check-equipment"
+    },
+    {
+      "parameters": {
+        "url": "=http://api:8000/equipment/{{$json.equipment_id}}/health?hours=24",
+        "authentication": "none"
+      },
+      "name": "Get Equipment Data",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [850, 200],
+      "id": "get-equipment-data"
+    },
+    {
+      "parameters": {
+        "url": "http://api:8000/equipment/summary",
+        "authentication": "none"
+      },
+      "name": "Get All Equipment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [850, 400],
+      "id": "get-all-equipment"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "context",
+              "name": "equipment_context",
+              "value": "={{JSON.stringify($json)}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "name": "Prepare Context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [1050, 300],
+      "id": "prepare-context"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Answer this question about industrial equipment:\n\nQuestion: {{$('Extract Question').item.json.user_question}}\n\nEquipment Context:\n{{$json.equipment_context}}\n\nProvide a clear, concise answer suitable for maintenance technicians. Include:\n- Direct answer to the question\n- Relevant data from the equipment\n- Any recommendations or warnings\n- Next steps if applicable",
+        "options": {
+          "systemMessage": "You are an AI maintenance assistant helping technicians understand equipment health and make informed decisions. Be clear, practical, and safety-conscious."
+        }
+      },
+      "name": "AI Agent - Answer Question",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.6,
+      "position": [1250, 300],
+      "id": "ai-agent-answer",
+      "credentials": {
+        "openAiApi": {
+          "id": "1",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o",
+        "options": {
+          "temperature": 0.4,
+          "maxTokens": 500
+        }
+      },
+      "name": "OpenAI GPT-4",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1,
+      "position": [1250, 200],
+      "id": "openai-gpt4"
+    },
+    {
+      "parameters": {
+        "sessionKey": "={{$('Extract Question').item.json.equipment_id}}",
+        "contextWindowLength": 10
+      },
+      "name": "Conversation Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.2,
+      "position": [1250, 400],
+      "id": "conversation-memory"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"question\": \"{{$('Extract Question').item.json.user_question}}\",\n  \"equipment_id\": \"{{$('Extract Question').item.json.equipment_id}}\",\n  \"answer\": {{JSON.stringify($json.output)}},\n  \"timestamp\": \"{{$now.toISO()}}\"\n}",
+        "options": {}
+      },
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1450, 300],
+      "id": "respond"
+    }
+  ],
+  "connections": {
+    "Webhook - Equipment Questions": {
+      "main": [
+        [
+          {
+            "node": "Extract Question",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Question": {
+      "main": [
+        [
+          {
+            "node": "Specific Equipment?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Specific Equipment?": {
+      "main": [
+        [
+          {
+            "node": "Get Equipment Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get All Equipment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Equipment Data": {
+      "main": [
+        [
+          {
+            "node": "Prepare Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get All Equipment": {
+      "main": [
+        [
+          {
+            "node": "Prepare Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Context": {
+      "main": [
+        [
+          {
+            "node": "AI Agent - Answer Question",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI GPT-4": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent - Answer Question",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversation Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent - Answer Question",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent - Answer Question": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "triggerCount": 1,
+  "updatedAt": "2025-11-12T00:00:00.000Z",
+  "versionId": "1"
+}

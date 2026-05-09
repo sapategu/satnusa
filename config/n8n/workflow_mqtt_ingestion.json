@@ -1,0 +1,124 @@
+{
+  "name": "Sensor Data Ingestion from MQTT",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "topic": "shopfloor/sensors/+",
+        "options": {}
+      },
+      "name": "MQTT Trigger",
+      "type": "n8n-nodes-base.mqttTrigger",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "id": "mqtt-trigger",
+      "credentials": {
+        "mqtt": {
+          "id": "1",
+          "name": "MQTT Broker"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse incoming sensor data\nconst sensorData = JSON.parse($input.item.json.payload);\n\nreturn {\n  json: {\n    equipment_id: sensorData.equipment_id,\n    equipment_type: sensorData.equipment_type || 'motor',\n    vibration_rms: sensorData.vibration_rms,\n    temperature: sensorData.temperature,\n    current: sensorData.current,\n    acoustic_db: sensorData.acoustic_db,\n    operating_hours: sensorData.operating_hours || 0,\n    health_score: sensorData.health_score || 100,\n    timestamp: new Date().toISOString()\n  }\n};"
+      },
+      "name": "Parse Sensor Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300],
+      "id": "parse-data"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://api:8000/ingest/sensor",
+        "authentication": "none",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{JSON.stringify($json)}}",
+        "options": {}
+      },
+      "name": "Send to API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [650, 300],
+      "id": "send-to-api"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:8086/api/v2/write",
+        "authentication": "headerAuth",
+        "headerAuth": "influxdb",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "org",
+              "value": "satnusa"
+            },
+            {
+              "name": "bucket",
+              "value": "predictive_maintenance"
+            },
+            {
+              "name": "precision",
+              "value": "s"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "data",
+              "value": "=sensor_reading,equipment_id={{$json.equipment_id}},equipment_type={{$json.equipment_type}} vibration_rms={{$json.vibration_rms}},temperature={{$json.temperature}},current={{$json.current}},acoustic_db={{$json.acoustic_db}},health_score={{$json.health_score}}"
+            }
+          ]
+        }
+      },
+      "name": "Store in InfluxDB",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [650, 400],
+      "id": "store-influxdb"
+    }
+  ],
+  "connections": {
+    "MQTT Trigger": {
+      "main": [
+        [
+          {
+            "node": "Parse Sensor Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Sensor Data": {
+      "main": [
+        [
+          {
+            "node": "Send to API",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Store in InfluxDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "triggerCount": 1,
+  "updatedAt": "2025-11-12T00:00:00.000Z",
+  "versionId": "1"
+}

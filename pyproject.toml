@@ -1,0 +1,29 @@
+[project]
+name = "satnusa"
+version = "0.1.0"
+description = "Predictive Maintenance System with Generative AI for Shopfloor"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "matplotlib>=3.10.7",
+    "pandas>=2.3.3",
+    "requests>=2.32.5",
+    "influxdb-client>=1.43.0",
+    "scikit-learn>=1.5.0",
+    "numpy>=1.26.0",
+    "paho-mqtt>=2.1.0",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "python-multipart>=0.0.12",
+    "openai>=1.54.0",
+    "python-dotenv>=1.0.0",
+    "joblib>=1.4.0",
+    "scipy>=1.14.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "qdrant-client>=1.11.0",
+    "langchain>=1.0.5",
+    "langchain-openai>=1.0.2",
+    "langchain-community>=0.4.1",
+    "langchain-google-genai>=3.0.2",
+]

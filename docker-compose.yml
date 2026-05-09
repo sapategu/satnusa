@@ -1,0 +1,189 @@
+services:
+  # InfluxDB - Time Series Database
+  influxdb:
+    image: influxdb:2.7
+    container_name: satnusa_influxdb
+    ports:
+      - "8086:8086"
+    environment:
+      - DOCKER_INFLUXDB_INIT_MODE=setup
+      - DOCKER_INFLUXDB_INIT_USERNAME=admin
+      - DOCKER_INFLUXDB_INIT_PASSWORD=adminpassword123
+      - DOCKER_INFLUXDB_INIT_ORG=satnusa
+      - DOCKER_INFLUXDB_INIT_BUCKET=predictive_maintenance
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=your-super-secret-auth-token
+    volumes:
+      - influxdb_data:/var/lib/influxdb2
+      - influxdb_config:/etc/influxdb2
+    networks:
+      - predictive_maintenance
+    restart: unless-stopped
+
+  # Grafana - Visualization
+  grafana:
+    image: grafana/grafana:latest
+    container_name: satnusa_grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_INSTALL_PLUGINS=
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./config/grafana:/etc/grafana/provisioning/dashboards
+    networks:
+      - predictive_maintenance
+    depends_on:
+      - influxdb
+    restart: unless-stopped
+
+  # PostgreSQL - Database for n8n
+  n8n_postgres:
+    image: postgres:15
+    container_name: satnusa_n8n_postgres
+    environment:
+      - POSTGRES_DB=n8n
+      - POSTGRES_USER=n8n
+      - POSTGRES_PASSWORD=n8n_password123
+    volumes:
+      - n8n_postgres_data:/var/lib/postgresql/data
+    networks:
+      - predictive_maintenance
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U n8n -d n8n"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # n8n - Workflow Automation
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: satnusa_n8n
+    ports:
+      - "5678:5678"
+    environment:
+      # Basic Configuration
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=admin
+      - N8N_BASIC_AUTH_PASSWORD=admin123
+      - N8N_HOST=0.0.0.0
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - WEBHOOK_URL=http://localhost:5678/s
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_PERSONALIZATION_ENABLED=false
+      - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
+      
+      # PostgreSQL Database Configuration
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=n8n_postgres
+      - DB_POSTGRESDB_PORT=5432
+      - DB_POSTGRESDB_DATABASE=n8n
+      - DB_POSTGRESDB_USER=n8n
+      - DB_POSTGRESDB_PASSWORD=n8n_password123
+      
+      # Fix Deprecation Warnings
+      - N8N_RUNNERS_ENABLED=true
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - N8N_GIT_NODE_DISABLE_BARE_REPOS=true
+      
+      # Application Environment Variables
+      - MQTT_BROKER=mosquitto
+      - MQTT_PORT=1883
+      - MQTT_USERNAME=mqtt_user
+      - MQTT_PASSWORD=mqtt_password123
+      - INFLUXDB_TOKEN=your-super-secret-auth-token
+      - INFLUXDB_ORG=satnusa
+      - INFLUXDB_BUCKET=predictive_maintenance
+      - INFLUXDB_URL=http://influxdb:8086
+      - QDRANT_URL=http://qdrant:6333
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./config/n8n:/backup/workflows:ro
+    networks:
+      - predictive_maintenance
+    depends_on:
+      n8n_postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+    # Mosquitto - MQTT Broker
+  mosquitto:
+    image: eclipse-mosquitto:latest
+    container_name: satnusa_mosquitto
+    ports:
+      - "1883:1883"  # MQTT
+      - "9001:9001"  # WebSocket
+    environment:
+      - MOSQUITTO_USERNAME=mqtt_user
+      - MOSQUITTO_PASSWORD=  
+    volumes:
+      - ./config/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf
+      - ./config/mosquitto/passwd:/mosquitto/config/passwd
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_logs:/mosquitto/log
+    networks:
+      - predictive_maintenance
+    restart: unless-stopped
+
+  # Qdrant - Vector Database
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: satnusa_qdrant
+    ports:
+      - "6333:6333"  # HTTP API
+      - "6334:6334"  # gRPC API
+    volumes:
+      - qdrant_data:/qdrant/storage
+    networks:
+      - predictive_maintenance
+    restart: unless-stopped
+    environment:
+      - QDRANT__SERVICE__HTTP_PORT=6333
+      - QDRANT__SERVICE__GRPC_PORT=6334
+
+  # API - FastAPI Application
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: satnusa_api
+    ports:
+      - "8080:8000"
+    environment:
+      - INFLUXDB_URL=http://influxdb:8086
+      - INFLUXDB_TOKEN=your-super-secret-auth-token
+      - INFLUXDB_ORG=satnusa
+      - INFLUXDB_BUCKET=predictive_maintenance
+      - MQTT_BROKER=mosquitto
+      - MQTT_PORT=1883
+      - QDRANT_URL=http://qdrant:6333
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+    volumes:
+      - ./src:/app/src
+      - ./models:/app/models
+      - ./data:/app/data
+    networks:
+      - predictive_maintenance
+    depends_on:
+      - influxdb
+      - mosquitto
+      - qdrant
+    restart: unless-stopped
+
+volumes:
+  influxdb_data:
+  influxdb_config:
+  grafana_data:
+  n8n_data:
+  n8n_postgres_data:
+  mosquitto_data:
+  mosquitto_logs:
+  qdrant_data:
+
+networks:
+  predictive_maintenance:
+    driver: bridge

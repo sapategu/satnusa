@@ -1,0 +1,590 @@
+{
+  "name": "AI Agent - Intelligent Maintenance Analysis",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "name": "Every 30 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "id": "schedule-trigger"
+    },
+    {
+      "parameters": {
+        "url": "http://api:8000/equipment/summary",
+        "authentication": "none",
+        "options": {}
+      },
+      "name": "Get Equipment Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [450, 300],
+      "id": "get-equipment"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.status}}",
+              "operation": "notEquals",
+              "value2": "healthy"
+            }
+          ]
+        }
+      },
+      "name": "Has Issues?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [650, 300],
+      "id": "filter-issues"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://api:8000/predict",
+        "authentication": "none",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{JSON.stringify($json)}}",
+        "options": {}
+      },
+      "name": "Get Detailed Prediction",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [850, 200],
+      "id": "get-prediction"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=http://api:8000/equipment/{{$json.equipment_id}}/health?hours=24",
+        "authentication": "none",
+        "options": {}
+      },
+      "name": "Get Historical Data",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [850, 400],
+      "id": "get-history"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combinationMode": "mergeByPosition"
+      },
+      "name": "Merge Data",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2,
+      "position": [1050, 300],
+      "id": "merge-data"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "context-1",
+              "name": "analysis_context",
+              "value": "=Equipment: {{$json.equipment_id}}\nType: {{$json.equipment_type}}\n\nCurrent Status:\n- Health Score: {{$json.current_health_score}}%\n- Risk Level: {{$json.risk_level}}\n- Anomaly Probability: {{$json.anomaly_probability}}%\n\nPredicted Issues:\n- Failure Type: {{$json.failure_type}}\n- RUL: {{$json.rul_days}} days\n- Maintenance Recommended: {{$json.maintenance_recommended}}\n\nRecent Trends (24h):\n- Avg Vibration: {{$json.statistics.vibration_mean}} mm/s\n- Max Vibration: {{$json.statistics.vibration_max}} mm/s\n- Avg Temperature: {{$json.statistics.temperature_mean}}°C\n- Max Temperature: {{$json.statistics.temperature_max}}°C",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Prepare Context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [1250, 300],
+      "id": "prepare-context"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are an expert maintenance engineer AI assistant analyzing industrial equipment.\n\nAnalyze the following equipment data and provide:\n1. SEVERITY ASSESSMENT (Critical/High/Medium/Low)\n2. ROOT CAUSE ANALYSIS (most likely cause based on sensor patterns)\n3. IMMEDIATE ACTIONS (specific steps to take)\n4. TIMELINE (when to act)\n5. RISK FACTORS (what could get worse)\n\nEquipment Data:\n{{$json.analysis_context}}\n\nProvide clear, actionable analysis suitable for shop floor technicians.",
+        "options": {
+          "systemMessage": "You are an industrial maintenance expert with 20 years of experience in predictive maintenance, vibration analysis, and equipment diagnostics. Provide practical, safety-conscious recommendations."
+        }
+      },
+      "name": "AI Agent - Analyze Equipment",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.6,
+      "position": [1450, 200],
+      "id": "ai-agent-analyze",
+      "credentials": {
+        "openAiApi": {
+          "id": "1",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o-mini",
+        "options": {
+          "temperature": 0.3,
+          "maxTokens": 1000
+        }
+      },
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1,
+      "position": [1450, 100],
+      "id": "openai-model",
+      "credentials": {
+        "openAiApi": {
+          "id": "1",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Based on this equipment analysis:\n\n{{$('AI Agent - Analyze Equipment').item.json.output}}\n\nMaintenance Procedures:\n{{$('Question Answer Chain - Procedures').item.json.output}}\n\nGenerate a concise maintenance alert suitable for:\n1. Telegram notification (max 300 chars)\n2. Email subject line\n3. Priority flag (P1/P2/P3/P4)\n\nFormat as JSON:\n{\n  \"telegram_message\": \"...\",\n  \"email_subject\": \"...\",\n  \"priority\": \"P1\",\n  \"urgency\": \"immediate/urgent/normal\"\n}",
+        "options": {}
+      },
+      "name": "Basic LLM Chain - Format Alert",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [1750, 200],
+      "id": "format-alert",
+      "credentials": {
+        "openAiApi": {
+          "id": "1",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o-mini",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "name": "OpenAI Model (Alert)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1,
+      "position": [1750, 100],
+      "id": "openai-alert-model",
+      "credentials": {
+        "openAiApi": {
+          "id": "1",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendMessage",
+        "chatId": "@maintenance_alerts",
+        "text": "={{JSON.parse($json.output).telegram_message}}"
+      },
+      "name": "Send Telegram Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [1950, 100],
+      "id": "send-telegram",
+      "credentials": {
+        "telegramApi": {
+          "id": "1",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendEmail",
+        "fromEmail": "maintenance@company.com",
+        "toEmail": "team@company.com",
+        "subject": "={{JSON.parse($json.output).email_subject}}",
+        "emailType": "html",
+        "message": "=<h2>Equipment Maintenance Alert</h2>\n<p><strong>Equipment:</strong> {{$('Merge Data').item.json.equipment_id}}</p>\n<p><strong>Priority:</strong> {{JSON.parse($json.output).priority}}</p>\n<hr>\n<h3>Analysis</h3>\n{{$('AI Agent - Analyze Equipment').item.json.output.replace(/\\n/g, '<br>')}}\n<hr>\n<h3>Recommended Procedures</h3>\n{{$('Question Answer Chain - Procedures').item.json.output.replace(/\\n/g, '<br>')}}"
+      },
+      "name": "Send Email Report",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [1950, 200],
+      "id": "send-email",
+      "credentials": {
+        "smtp": {
+          "id": "1",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:8086/api/v2/write",
+        "authentication": "headerAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "org",
+              "value": "satnusa"
+            },
+            {
+              "name": "bucket",
+              "value": "maintenance_logs"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "data",
+              "value": "=ai_analysis,equipment_id={{$('Merge Data').item.json.equipment_id}},priority={{JSON.parse($json.output).priority}} analysis_text=\"{{$('AI Agent - Analyze Equipment').item.json.output}}\",alert_sent=true"
+            }
+          ]
+        }
+      },
+      "name": "Log to InfluxDB",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1950, 300],
+      "id": "log-influxdb",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "2",
+          "name": "InfluxDB Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combinationMode": "mergeByPosition"
+      },
+      "name": "Merge Analysis and Procedures",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2,
+      "position": [1550, 300],
+      "id": "merge-analysis-procedures"
+    },
+    {
+      "parameters": {
+        "mode": "defineBelow",
+        "query": "=What maintenance procedures should be followed for {{$('Merge Data').item.json.failure_type}} on {{$('Merge Data').item.json.equipment_type}} equipment?",
+        "options": {}
+      },
+      "name": "Question Answer Chain - Procedures",
+      "type": "@n8n/n8n-nodes-langchain.chainRetrievalQa",
+      "typeVersion": 1.3,
+      "position": [1450, 400],
+      "id": "qa-procedures"
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o-mini"
+      },
+      "name": "OpenAI Model (QA)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1,
+      "position": [1450, 500],
+      "id": "openai-qa-model",
+      "credentials": {
+        "openAiApi": {
+          "id": "1",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "text-embedding-3-small",
+        "options": {}
+      },
+      "name": "OpenAI Embeddings",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1,
+      "position": [1450, 800],
+      "id": "embeddings-openai",
+      "credentials": {
+        "openAiApi": {
+          "id": "1",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "qdrantCollection": "maintenance_knowledge",
+        "options": {}
+      },
+      "name": "Qdrant Vector Store",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreQdrant",
+      "typeVersion": 1,
+      "position": [1450, 700],
+      "id": "vector-store",
+      "credentials": {
+        "qdrantApi": {
+          "id": "3",
+          "name": "Qdrant account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "topK": 3,
+        "options": {}
+      },
+      "name": "Vector Store Retriever",
+      "type": "@n8n/n8n-nodes-langchain.retrieverVectorStore",
+      "typeVersion": 1,
+      "position": [1350, 500],
+      "id": "vector-retriever"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "name": "Memory Buffer",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.2,
+      "position": [1450, 300],
+      "id": "memory-buffer"
+    }
+  ],
+  "connections": {
+    "Every 30 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Get Equipment Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Equipment Status": {
+      "main": [
+        [
+          {
+            "node": "Has Issues?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Issues?": {
+      "main": [
+        [
+          {
+            "node": "Get Detailed Prediction",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Historical Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Detailed Prediction": {
+      "main": [
+        [
+          {
+            "node": "Merge Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Historical Data": {
+      "main": [
+        [
+          {
+            "node": "Merge Data",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Data": {
+      "main": [
+        [
+          {
+            "node": "Prepare Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Context": {
+      "main": [
+        [
+          {
+            "node": "AI Agent - Analyze Equipment",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Question Answer Chain - Procedures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent - Analyze Equipment",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent - Analyze Equipment": {
+      "main": [
+        [
+          {
+            "node": "Merge Analysis and Procedures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Question Answer Chain - Procedures": {
+      "main": [
+        [
+          {
+            "node": "Merge Analysis and Procedures",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Analysis and Procedures": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain - Format Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain - Format Alert": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Email Report",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log to InfluxDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Model (Alert)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain - Format Alert",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Model (QA)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Question Answer Chain - Procedures",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Embeddings": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Qdrant Vector Store",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qdrant Vector Store": {
+      "ai_vectorStore": [
+        [
+          {
+            "node": "Vector Store Retriever",
+            "type": "ai_vectorStore",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vector Store Retriever": {
+      "ai_retriever": [
+        [
+          {
+            "node": "Question Answer Chain - Procedures",
+            "type": "ai_retriever",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memory Buffer": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent - Analyze Equipment",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "triggerCount": 1,
+  "updatedAt": "2025-11-12T00:00:00.000Z",
+  "versionId": "1"
+}

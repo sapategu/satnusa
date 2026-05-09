@@ -1,0 +1,255 @@
+{
+  "name": "Predictive Maintenance - Scheduled Predictions",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "id": "schedule-trigger"
+    },
+    {
+      "parameters": {
+        "url": "http://api:8000/equipment/summary",
+        "authentication": "none",
+        "options": {}
+      },
+      "name": "Get Equipment Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [450, 300],
+      "id": "get-equipment"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.status}}",
+              "operation": "equals",
+              "value2": "critical"
+            }
+          ]
+        }
+      },
+      "name": "Filter Critical Equipment",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [650, 300],
+      "id": "filter-critical"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://api:8000/predict",
+        "authentication": "none",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "equipment_id",
+              "value": "={{$json.equipment_id}}"
+            },
+            {
+              "name": "equipment_type",
+              "value": "motor"
+            },
+            {
+              "name": "vibration_rms",
+              "value": "={{$json.vibration_rms || 0}}"
+            },
+            {
+              "name": "temperature",
+              "value": "={{$json.temperature || 0}}"
+            },
+            {
+              "name": "current",
+              "value": "={{$json.current || 0}}"
+            },
+            {
+              "name": "acoustic_db",
+              "value": "={{$json.acoustic_db || 0}}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Run Prediction",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [850, 200],
+      "id": "run-prediction"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.maintenance_recommended}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "name": "Maintenance Recommended?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1050, 200],
+      "id": "check-maintenance"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://api:8000/ai/generate-report",
+        "authentication": "none",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "prediction_data",
+              "value": "={{JSON.stringify($json)}}"
+            }
+          ]
+        }
+      },
+      "name": "Generate AI Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1250, 100],
+      "id": "ai-report"
+    },
+    {
+      "parameters": {
+        "operation": "sendMessage",
+        "chatId": "@maintenance_alerts",
+        "text": "=🚨 MAINTENANCE ALERT\n\nEquipment: {{$json.equipment_id}}\nRisk: {{$json.risk_level}}\nRUL: {{$json.rul_days}} days\nFailure Type: {{$json.failure_type}}\n\nAction: Immediate inspection required"
+      },
+      "name": "Send Alert (Telegram)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [1250, 200],
+      "id": "send-telegram",
+      "credentials": {
+        "telegramApi": {
+          "id": "1",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:8086/api/v2/write",
+        "authentication": "headerAuth",
+        "headerAuth": "influxdb",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "org",
+              "value": "satnusa"
+            },
+            {
+              "name": "bucket",
+              "value": "predictions"
+            },
+            {
+              "name": "data",
+              "value": "=prediction,equipment_id={{$json.equipment_id}} rul_days={{$json.rul_days}},anomaly_prob={{$json.anomaly_probability}},risk={{$json.risk_level}}"
+            }
+          ]
+        }
+      },
+      "name": "Store Prediction in InfluxDB",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1250, 300],
+      "id": "store-prediction"
+    }
+  ],
+  "connections": {
+    "Every 15 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Get Equipment Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Equipment Summary": {
+      "main": [
+        [
+          {
+            "node": "Filter Critical Equipment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Critical Equipment": {
+      "main": [
+        [
+          {
+            "node": "Run Prediction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Prediction": {
+      "main": [
+        [
+          {
+            "node": "Maintenance Recommended?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Maintenance Recommended?": {
+      "main": [
+        [
+          {
+            "node": "Generate AI Report",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Alert (Telegram)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Store Prediction in InfluxDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "triggerCount": 1,
+  "updatedAt": "2025-11-12T00:00:00.000Z",
+  "versionId": "1"
+}
